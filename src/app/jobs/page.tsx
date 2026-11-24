@@ -106,7 +106,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
               const events = history.get(job.id) ?? [];
               const applied = events.find((e) => e.toStatus === "Applied");
               return (
-              <li key={job.id} data-testid="job-card" className="rounded-xl border border-black/10 p-4 dark:border-white/15">
+              <li key={job.id} id={`job-${job.id}`} data-testid="job-card" className="rounded-xl border border-black/10 p-4 dark:border-white/15">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <h3 className="font-medium break-words">{job.title}</h3>
