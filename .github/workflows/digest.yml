@@ -1,0 +1,51 @@
+name: Digest
+
+# Daily email digest (task 76): emails each opted-in user what's new since their last digest.
+# Once a day, about 30 billed minutes a month of the free 2,000 on a private repo.
+# 01:43 UTC is 09:43 in Manila; change the cron to suit.
+on:
+  schedule:
+    - cron: "43 1 * * *"
+  workflow_dispatch:
+
+# Never two digest runs at once: a second one could email the same person twice.
+concurrency:
+  group: digest
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    name: Send digests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+      BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
+      EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+      EMAIL_PROVIDER: brevo
+      APP_URL: ${{ vars.APP_URL || 'https://jobpilot-ruby.vercel.app' }}
+    steps:
+      - name: Check secrets
+        id: secrets
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SECRET_KEY" ] || [ -z "$BREVO_API_KEY" ] || [ -z "$EMAIL_FROM" ]; then
+            echo "::notice::Digest skipped: add SUPABASE_URL, SUPABASE_SECRET_KEY, BREVO_API_KEY and EMAIL_FROM under Settings → Secrets and variables → Actions."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: actions/checkout@v4
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - if: steps.secrets.outputs.ready == 'true'
+        run: npm ci
+      - if: steps.secrets.outputs.ready == 'true'
+        run: npm run digest

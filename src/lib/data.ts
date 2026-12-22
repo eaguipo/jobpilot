@@ -117,6 +117,31 @@ export async function saveStructuredResume(sb: SupabaseClient, fromMd5: string, 
   return (data?.length ?? 0) > 0;
 }
 
+// ---- daily digest setting (task 76) ----
+
+/** Whether the daily email digest is on. No row yet means off (it is opt-in). */
+export async function getDigestEnabled(sb: SupabaseClient): Promise<boolean> {
+  const { data, error } = await sb.from("notification_prefs").select("digest_enabled").maybeSingle<{ digest_enabled: boolean }>();
+  if (error) fail("Loading your digest setting failed", error);
+  return data?.digest_enabled ?? false;
+}
+
+/** Turns the digest on or off for the signed-in user. Only digest_enabled is writable by users. */
+export async function setDigestEnabled(sb: SupabaseClient, userId: string, enabled: boolean): Promise<void> {
+  const updated = await sb.from("notification_prefs").update({ digest_enabled: enabled }).eq("user_id", userId).select("user_id");
+  if (updated.error) fail("Saving your digest setting failed", updated.error);
+  if ((updated.data?.length ?? 0) > 0) return;
+  const { error } = await sb.from("notification_prefs").insert({ digest_enabled: enabled });
+  if (error) fail("Saving your digest setting failed", error);
+}
+
+/** Turns the digest off from the emailed link (no sign-in). True if one was on. */
+export async function unsubscribeDigest(sb: SupabaseClient, token: string): Promise<boolean> {
+  const { data, error } = await sb.rpc("unsubscribe_digest", { p_token: token });
+  if (error) fail("Unsubscribing failed", error);
+  return data === true;
+}
+
 // ---- jobs ----
 
 const JOB_COLUMNS =

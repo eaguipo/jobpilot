@@ -2,7 +2,7 @@
 
 import { createSupabaseServer, requireUser } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
-import { getProfile, saveProfile, saveStructuredResume } from "@/lib/data";
+import { getProfile, saveProfile, saveStructuredResume, setDigestEnabled } from "@/lib/data";
 import { getGenerator, llmErrorMessage } from "@/lib/ai";
 import { LlmError } from "@/lib/llm";
 import { quotaMessage, takeAiQuota } from "@/lib/quota";
@@ -87,4 +87,19 @@ export async function parseResumeAction(): Promise<ParseState> {
     }
     throw e;
   }
+}
+
+export type DigestState = { status: "idle" } | { status: "saved"; enabled: boolean } | { status: "error"; error: string };
+
+/** Task 76: turns the daily email digest on or off. */
+export async function setDigestAction(_prev: DigestState, formData: FormData): Promise<DigestState> {
+  const user = await requireUser("/profile");
+  const enabled = formData.get("enabled") === "on";
+  try {
+    await setDigestEnabled(await createSupabaseServer(), user.id, enabled);
+  } catch {
+    return { status: "error", error: "Couldn't save that. Try again." };
+  }
+  revalidatePath("/profile");
+  return { status: "saved", enabled };
 }
