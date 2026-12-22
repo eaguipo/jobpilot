@@ -16,7 +16,8 @@
     "test:live:boards": "BOARDS_LIVE=1 vitest run job-boards.live",
     "test:db": "./scripts/test-db.sh",
     "test:e2e:evidence": "EVIDENCE_DIR=docs/evidence ./scripts/test-e2e.sh",
-    "worker": "tsx src/worker/main.ts"
+    "worker": "tsx src/worker/main.ts",
+    "digest": "tsx src/digest/main.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
