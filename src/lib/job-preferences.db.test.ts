@@ -75,7 +75,7 @@ describe.skipIf(!enabled)("job_preferences", () => {
 
   it("rejects values outside the limits", async () => {
     const { sb } = await signedIn();
-    const bad = [
+    const bad: Record<string, unknown>[] = [
       { remote: "sometimes" },
       { min_salary: -1 },
       { daily_application_cap: 51 },
