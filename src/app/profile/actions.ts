@@ -2,12 +2,13 @@
 
 import { createSupabaseServer, requireUser } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
-import { getProfile, saveProfile, saveStructuredResume, setDigestEnabled } from "@/lib/data";
+import { getProfile, savePreferences, saveProfile, saveStructuredResume, setDigestEnabled } from "@/lib/data";
 import { getGenerator, llmErrorMessage } from "@/lib/ai";
 import { LlmError } from "@/lib/llm";
 import { quotaMessage, takeAiQuota } from "@/lib/quota";
 import { parseResume } from "@/lib/resume-parse";
 import { checkResume } from "@/lib/profile";
+import { checkPreferences, type Preferences } from "@/lib/preferences";
 import { extractResumeText, RESUME_FILE_MAX_BYTES } from "@/lib/resume-file";
 import { isResumeFileType, RESUME_BUCKET, RESUME_FILE_TYPES, resumePath } from "@/lib/resume-storage";
 
@@ -102,4 +103,45 @@ export async function setDigestAction(_prev: DigestState, formData: FormData): P
   }
   revalidatePath("/profile");
   return { status: "saved", enabled };
+}
+
+export type PreferencesState =
+  | { status: "idle" }
+  | { status: "saved"; prefs: Preferences }
+  /** `draft` is what the user typed, so a rejected save doesn't wipe their input. */
+  | { status: "error"; error: string; draft: PreferencesDraft };
+
+export interface PreferencesDraft {
+  targetTitles: string;
+  locations: string;
+  remote: string;
+  minSalary: string;
+  seniority: string[];
+  excludedCompanies: string;
+  dailyApplicationCap: string;
+}
+
+const text = (v: FormDataEntryValue | null) => (typeof v === "string" ? v.slice(0, 20_000) : "");
+const draftOf = (f: FormData): PreferencesDraft => ({
+  targetTitles: text(f.get("targetTitles")),
+  locations: text(f.get("locations")),
+  remote: text(f.get("remote")),
+  minSalary: text(f.get("minSalary")),
+  seniority: f.getAll("seniority").filter((x): x is string => typeof x === "string"),
+  excludedCompanies: text(f.get("excludedCompanies")),
+  dailyApplicationCap: text(f.get("dailyApplicationCap")),
+});
+
+/** Story 14: saves the job preferences form. Values are checked here; the table's checks are the backstop. */
+export async function savePreferencesAction(_prev: PreferencesState, formData: FormData): Promise<PreferencesState> {
+  await requireUser("/profile");
+  const check = checkPreferences(formData);
+  if (!check.ok) return { status: "error", error: check.error, draft: draftOf(formData) };
+  try {
+    await savePreferences(await createSupabaseServer(), check.value);
+  } catch {
+    return { status: "error", error: "Couldn't save your preferences. Try again.", draft: draftOf(formData) };
+  }
+  revalidatePath("/profile");
+  return { status: "saved", prefs: check.value };
 }

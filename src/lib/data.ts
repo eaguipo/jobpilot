@@ -8,6 +8,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { JOB_STATUSES, type JobStatus } from "./statuses";
+import { DEFAULT_PREFERENCES, type Preferences, type RemoteOption, type Seniority } from "./preferences";
 
 export { isJobStatus, JOB_STATUSES, type JobStatus } from "./statuses";
 
@@ -115,6 +116,52 @@ export async function saveStructuredResume(sb: SupabaseClient, fromMd5: string, 
     .select("user_id");
   if (error) fail("Saving your structured profile failed", error);
   return (data?.length ?? 0) > 0;
+}
+
+// ---- job preferences (story 14) ----
+
+const PREFERENCE_COLUMNS = "target_titles, locations, remote, min_salary, seniority, excluded_companies, daily_application_cap";
+interface PreferencesRow {
+  target_titles: string[];
+  locations: string[];
+  remote: RemoteOption;
+  min_salary: number | null;
+  seniority: Seniority[];
+  excluded_companies: string[];
+  daily_application_cap: number;
+}
+
+/** The signed-in user's job preferences; the defaults until they save the form once. */
+export async function getPreferences(sb: SupabaseClient): Promise<Preferences> {
+  const { data, error } = await sb.from("job_preferences").select(PREFERENCE_COLUMNS).maybeSingle<PreferencesRow>();
+  if (error) fail("Loading your job preferences failed", error);
+  if (!data) return { ...DEFAULT_PREFERENCES };
+  return {
+    targetTitles: data.target_titles,
+    locations: data.locations,
+    remote: data.remote,
+    minSalary: data.min_salary,
+    seniority: data.seniority,
+    excludedCompanies: data.excluded_companies,
+    dailyApplicationCap: data.daily_application_cap,
+  };
+}
+
+/** Saves the signed-in user's job preferences (one row per user; user_id defaults to auth.uid()). */
+export async function savePreferences(sb: SupabaseClient, prefs: Preferences): Promise<void> {
+  const { error } = await sb.from("job_preferences").upsert(
+    {
+      target_titles: prefs.targetTitles,
+      locations: prefs.locations,
+      remote: prefs.remote,
+      min_salary: prefs.minSalary,
+      seniority: prefs.seniority,
+      excluded_companies: prefs.excludedCompanies,
+      daily_application_cap: prefs.dailyApplicationCap,
+    },
+    { onConflict: "user_id" },
+  );
+  if (error) fail("Saving your job preferences failed", error);
 }
 
 // ---- daily digest setting (task 76) ----

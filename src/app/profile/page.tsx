@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import { createSupabaseServer, requireUser } from "@/lib/supabase/server";
-import { getDigestEnabled, getProfile } from "@/lib/data";
+import { getDigestEnabled, getPreferences, getProfile } from "@/lib/data";
 import { getStoredResumeFile, RESUME_BUCKET, resumePath } from "@/lib/resume-storage";
 import { readStructuredResume } from "@/lib/resume-parse";
 import { DigestToggle } from "./digest-toggle";
+import { PreferencesForm } from "./preferences-form";
 import { ProfileForm } from "./profile-form";
 import { StructuredProfile } from "./structured-profile";
 
@@ -13,7 +14,12 @@ export const metadata: Metadata = { title: "Profile · JobPilot" };
 export default async function ProfilePage() {
   const user = await requireUser("/profile");
   const sb = await createSupabaseServer();
-  const [profile, file, digestEnabled] = await Promise.all([getProfile(sb), getStoredResumeFile(sb, user.id), getDigestEnabled(sb)]);
+  const [profile, file, digestEnabled, prefs] = await Promise.all([
+    getProfile(sb),
+    getStoredResumeFile(sb, user.id),
+    getDigestEnabled(sb),
+    getPreferences(sb),
+  ]);
   // A short-lived link to download the stored original; it only works for this user's file.
   const download = file
     ? (await sb.storage.from(RESUME_BUCKET).createSignedUrl(resumePath(user.id, file.type), 60 * 60, { download: `resume.${file.type}` })).data
@@ -39,6 +45,9 @@ export default async function ProfilePage() {
           hasResume={!!profile}
           stale={!!profile?.structuredFrom && profile.structuredFrom !== profile.resumeMd5}
         />
+      </div>
+      <div className="mt-10">
+        <PreferencesForm initial={prefs} />
       </div>
       <div className="mt-10">
         <DigestToggle initialEnabled={digestEnabled} email={user.email} />
