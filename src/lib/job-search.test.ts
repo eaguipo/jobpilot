@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_PREFERENCES, type Preferences } from "./preferences";
 import type { Posting } from "./job-boards";
-import { dropDuplicates, filterPostings, jobKey, knownJobs, locationMatches, titleMatches } from "./job-search";
+import { dropDuplicates, filterPostings, jobKey, knownJobs, locationMatches, seniorityMatches, titleLevels, titleMatches } from "./job-search";
 
 const prefs = (over: Partial<Preferences> = {}): Preferences => ({ ...DEFAULT_PREFERENCES, targetTitles: ["Backend Engineer"], ...over });
 const posting = (over: Partial<Posting> = {}): Posting => ({
@@ -93,5 +93,39 @@ describe("dropDuplicates", () => {
 describe("jobKey", () => {
   it("ignores case, punctuation and spacing", () => {
     expect(jobKey("Acme, Inc.", "Sr.  Engineer")).toBe(jobKey("acme inc", "sr engineer"));
+  });
+});
+
+describe("titleLevels and seniorityMatches", () => {
+  it.each([
+    ["Senior Backend Engineer", ["senior"]],
+    ["Sr. Engineer", ["senior"]],
+    ["Principal Engineer", ["staff"]],
+    ["Staff Software Engineer", ["staff"]],
+    ["Junior Developer (Entry-Level)", ["junior"]],
+    ["Engineering Manager", ["lead"]],
+    ["Head of Platform", ["lead"]],
+    ["Director of Engineering", ["executive"]],
+    ["Software Engineering Intern", ["intern"]],
+    ["Senior Staff Engineer", ["staff", "senior"]],
+    ["Backend Engineer", []],
+    ["Seniority Coach", []],
+  ])("%s → %j", (title, levels) => {
+    expect(titleLevels(title).sort()).toEqual([...levels].sort());
+  });
+
+  it("passes everything when no level is chosen, and titles that name no level", () => {
+    expect(seniorityMatches([], "Intern")).toBe(true);
+    expect(seniorityMatches(["senior"], "Backend Engineer")).toBe(true);
+  });
+  it("drops a title that names only levels the user didn't choose", () => {
+    expect(seniorityMatches(["senior"], "Junior Backend Engineer")).toBe(false);
+    expect(seniorityMatches(["senior", "staff"], "Principal Engineer")).toBe(true);
+    expect(seniorityMatches(["senior"], "Senior Staff Engineer")).toBe(true);
+    expect(seniorityMatches(["junior"], "Senior Engineer")).toBe(false);
+  });
+  it("is applied by filterPostings", () => {
+    const list = [posting({ title: "Senior Backend Engineer" }), posting({ title: "Junior Backend Engineer", applyUrl: "https://x.test/9" })];
+    expect(filterPostings(prefs({ seniority: ["senior"] }), list).kept).toEqual([list[0]]);
   });
 });

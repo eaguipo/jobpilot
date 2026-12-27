@@ -5,7 +5,7 @@
  */
 
 import { normaliseApplyUrl } from "./jobs";
-import { isExcludedCompany, type Preferences } from "./preferences";
+import { isExcludedCompany, type Preferences, type Seniority } from "./preferences";
 import type { Posting } from "./job-boards";
 
 /** Most new jobs one search adds, so a big board doesn't flood the list. */
@@ -44,6 +44,32 @@ export function locationMatches(prefs: Pick<Preferences, "locations" | "remote">
   }
 }
 
+const LEVEL_WORDS: Record<Seniority, RegExp> = {
+  intern: /\b(intern|internship|working student|werkstudent)\b/,
+  junior: /\b(junior|jr|entry[- ]level|graduate|new grad)\b/,
+  mid: /\b(mid|mid[- ]level|intermediate)\b/,
+  senior: /\b(senior|sr)\b/,
+  staff: /\b(staff|principal)\b/,
+  lead: /\b(lead|manager|head of)\b/,
+  executive: /\b(vp|vice president|director|chief|cto|cio|cpo|coo)\b/,
+};
+
+/** The levels a title says it is for ("Senior Staff Engineer" is both). Empty if it says nothing. */
+export function titleLevels(title: string): Seniority[] {
+  const t = title.toLowerCase().replace(/\./g, "");
+  return (Object.keys(LEVEL_WORDS) as Seniority[]).filter((l) => LEVEL_WORDS[l].test(t));
+}
+
+/**
+ * With levels chosen, a title that names levels must name one of them. A title that names none
+ * passes, because many senior roles are advertised as just "Backend Engineer".
+ */
+export function seniorityMatches(selected: Seniority[], title: string): boolean {
+  if (selected.length === 0) return true;
+  const levels = titleLevels(title);
+  return levels.length === 0 || levels.some((l) => selected.includes(l));
+}
+
 export interface FilterResult {
   kept: Posting[];
   /** Dropped for title, location or an excluded company. */
@@ -52,7 +78,10 @@ export interface FilterResult {
 
 export function filterPostings(prefs: Preferences, postings: Posting[]): FilterResult {
   const kept = postings.filter(
-    (p) => titleMatches(prefs.targetTitles, p.title) && locationMatches(prefs, p.location) && !isExcludedCompany(prefs, p.company),
+    (p) =>
+      titleMatches(prefs.targetTitles, p.title) &&
+      seniorityMatches(prefs.seniority, p.title) &&
+      locationMatches(prefs, p.location) && !isExcludedCompany(prefs, p.company),
   );
   return { kept, filtered: postings.length - kept.length };
 }
