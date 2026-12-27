@@ -1,10 +1,24 @@
 import type { Metadata } from "next";
 import { createSupabaseServer, requireUser } from "@/lib/supabase/server";
 import Link from "next/link";
-import { countJobsByStatus, getProfile, isJobStatus, JOB_STATUSES, listJobs, listStatusEventsByJob, type StatusEvent } from "@/lib/data";
+import {
+  countJobsByStatus,
+  getLastSearchRun,
+  getPreferences,
+  getProfile,
+  hasActiveSearch,
+  isJobStatus,
+  JOB_STATUSES,
+  listJobs,
+  listSearchBoards,
+  listStatusEventsByJob,
+  type StatusEvent,
+} from "@/lib/data";
+import { nextSearch } from "@/lib/search-schedule";
 import { getAiQuota } from "@/lib/quota";
 import { AddJob } from "./add-job";
 import { MatchPanel } from "./match-panel";
+import { SearchPanel } from "./search-panel";
 import { JobActionButton } from "./job-action-button";
 import { scoreJobAction } from "./score-actions";
 import { tailorJobAction } from "./tailor-actions";
@@ -43,12 +57,16 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
   const filter = isJobStatus(statusParam) ? statusParam : undefined;
   const db = await createSupabaseServer();
   // Independent reads, in parallel; RLS returns only this user's rows.
-  const [jobs, counts, history, profile, quota] = await Promise.all([
+  const [jobs, counts, history, profile, quota, boards, lastRun, prefs, searching] = await Promise.all([
     listJobs(db, { status: filter }),
     countJobsByStatus(db),
     listStatusEventsByJob(db),
     getProfile(db),
     getAiQuota(db),
+    listSearchBoards(db),
+    getLastSearchRun(db),
+    getPreferences(db),
+    hasActiveSearch(db),
   ]);
   const runsLeft = Math.max(0, quota.perDay - quota.usedToday);
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
@@ -72,6 +90,13 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
         <h2 id="add-job" className="mb-4 text-lg font-medium">Add a job</h2>
         <AddJob />
       </section>
+
+      <SearchPanel
+        boards={boards}
+        lastRun={lastRun}
+        next={nextSearch({ boards: boards.length, hasTitles: prefs.targetTitles.length > 0, lastFinishedAt: lastRun?.finishedAt ?? null })}
+        searching={searching}
+      />
 
       <section aria-labelledby="job-list" className="mt-8">
         <h2 id="job-list" className="mb-3 text-lg font-medium">

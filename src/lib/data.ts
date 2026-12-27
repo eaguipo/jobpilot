@@ -120,8 +120,8 @@ export async function saveStructuredResume(sb: SupabaseClient, fromMd5: string, 
 
 // ---- job preferences (story 14) ----
 
-const PREFERENCE_COLUMNS = "target_titles, locations, remote, min_salary, seniority, excluded_companies, daily_application_cap";
-interface PreferencesRow {
+export const PREFERENCE_COLUMNS = "target_titles, locations, remote, min_salary, seniority, excluded_companies, daily_application_cap";
+export interface PreferencesRow {
   target_titles: string[];
   locations: string[];
   remote: RemoteOption;
@@ -135,17 +135,18 @@ interface PreferencesRow {
 export async function getPreferences(sb: SupabaseClient): Promise<Preferences> {
   const { data, error } = await sb.from("job_preferences").select(PREFERENCE_COLUMNS).maybeSingle<PreferencesRow>();
   if (error) fail("Loading your job preferences failed", error);
-  if (!data) return { ...DEFAULT_PREFERENCES };
-  return {
-    targetTitles: data.target_titles,
-    locations: data.locations,
-    remote: data.remote,
-    minSalary: data.min_salary,
-    seniority: data.seniority,
-    excludedCompanies: data.excluded_companies,
-    dailyApplicationCap: data.daily_application_cap,
-  };
+  return data ? preferencesFromRow(data) : { ...DEFAULT_PREFERENCES };
 }
+
+export const preferencesFromRow = (r: PreferencesRow): Preferences => ({
+  targetTitles: r.target_titles,
+  locations: r.locations,
+  remote: r.remote,
+  minSalary: r.min_salary,
+  seniority: r.seniority,
+  excludedCompanies: r.excluded_companies,
+  dailyApplicationCap: r.daily_application_cap,
+});
 
 /** Saves the signed-in user's job preferences (one row per user; user_id defaults to auth.uid()). */
 export async function savePreferences(sb: SupabaseClient, prefs: Preferences): Promise<void> {
@@ -162,6 +163,88 @@ export async function savePreferences(sb: SupabaseClient, prefs: Preferences): P
     { onConflict: "user_id" },
   );
   if (error) fail("Saving your job preferences failed", error);
+}
+
+// ---- job search (story 23) ----
+
+export interface SearchBoard {
+  id: number;
+  board: "greenhouse" | "lever" | "ashby";
+  slug: string;
+  region: "us" | "eu";
+  lastCheckedAt: string | null;
+  lastError: string | null;
+}
+export interface SearchRun {
+  finishedAt: string;
+  trigger: "manual" | "schedule";
+  boardsChecked: number;
+  boardsFailed: number;
+  postingsSeen: number;
+  jobsAdded: number;
+  skippedFiltered: number;
+  skippedDuplicate: number;
+  error: string | null;
+}
+
+export async function listSearchBoards(sb: SupabaseClient): Promise<SearchBoard[]> {
+  const { data, error } = await sb.from("job_search_boards").select("id, board, slug, region, last_checked_at, last_error").order("id");
+  if (error) fail("Loading your company boards failed", error);
+  return (data ?? []).map((r) => ({
+    id: r.id,
+    board: r.board,
+    slug: r.slug,
+    region: r.region,
+    lastCheckedAt: r.last_checked_at,
+    lastError: r.last_error,
+  }));
+}
+
+/** Adds a board to watch. Returns false if it was already there. */
+export async function addSearchBoard(sb: SupabaseClient, b: Pick<SearchBoard, "board" | "slug" | "region">): Promise<boolean> {
+  const { error } = await sb.from("job_search_boards").insert({ board: b.board, slug: b.slug, region: b.region });
+  if (error?.code === "23505") return false;
+  if (error) fail("Adding the company board failed", error);
+  return true;
+}
+
+export async function removeSearchBoard(sb: SupabaseClient, id: number): Promise<void> {
+  const { error } = await sb.from("job_search_boards").delete().eq("id", id);
+  if (error) fail("Removing the company board failed", error);
+}
+
+/** The most recent finished search, or null if none has run yet. */
+export async function getLastSearchRun(sb: SupabaseClient): Promise<SearchRun | null> {
+  const { data, error } = await sb.from("search_runs").select("*").order("finished_at", { ascending: false }).limit(1).maybeSingle();
+  if (error) fail("Loading your last job search failed", error);
+  if (!data) return null;
+  return {
+    finishedAt: data.finished_at,
+    trigger: data.trigger,
+    boardsChecked: data.boards_checked,
+    boardsFailed: data.boards_failed,
+    postingsSeen: data.postings_seen,
+    jobsAdded: data.jobs_added,
+    skippedFiltered: data.skipped_filtered,
+    skippedDuplicate: data.skipped_duplicate,
+    error: data.error,
+  };
+}
+
+export type SearchRequest = "queued" | "already_queued" | "no_boards" | "no_titles" | "too_soon";
+
+/** "Run job search now": queues a search for the worker. */
+export async function requestJobSearch(sb: SupabaseClient): Promise<SearchRequest> {
+  const { data, error } = await sb.rpc("request_job_search");
+  if (error) fail("Starting the job search failed", error);
+  return data as SearchRequest;
+}
+
+/** Whether a search is waiting for or being run by the worker. */
+export async function hasActiveSearch(sb: SupabaseClient): Promise<boolean> {
+  const { data, error } = await sb.from("tasks").select("id").eq("kind", "search_jobs").in("status", ["queued", "running"]).limit(1);
+  if (error) fail("Loading your job search status failed", error);
+  return (data?.length ?? 0) > 0;
 }
 
 // ---- daily digest setting (task 76) ----
