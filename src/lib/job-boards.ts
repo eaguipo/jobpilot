@@ -1,5 +1,5 @@
 import { LIMITS } from "./jobs";
-import { companyFromSlug, type JobLink } from "./job-link";
+import { canonicalJobUrl, companyFromSlug, parseJobLink, type JobBoard, type JobLink } from "./job-link";
 import { htmlToText, tidy } from "./html-text";
 
 /**
@@ -125,3 +125,90 @@ async function readCapped(res: Response, max: number): Promise<string | null> {
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
+
+// ---- whole boards, for the scheduled job search (story 23) ----
+
+export interface BoardRef {
+  board: JobBoard;
+  slug: string;
+  region: "us" | "eu";
+}
+
+export interface Posting extends FetchedJob {
+  /** Where the posting says it is (free text, may be empty). */
+  location: string;
+  /** Canonical link, the same form a pasted link gets, so duplicates are caught. */
+  applyUrl: string;
+}
+export type PostingsResult = { ok: true; postings: Posting[] } | { ok: false; error: BoardErrorKind };
+
+/** Most postings read from one board; the rest are ignored. */
+export const MAX_POSTINGS_PER_BOARD = 1000;
+
+export function listUrl(ref: BoardRef): string {
+  const slug = encodeURIComponent(ref.slug);
+  switch (ref.board) {
+    case "greenhouse":
+      return `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs?content=true`;
+    case "lever":
+      return `https://api${ref.region === "eu" ? ".eu" : ""}.lever.co/v0/postings/${slug}?mode=json`;
+    case "ashby":
+      return `https://api.ashbyhq.com/posting-api/job-board/${slug}`;
+  }
+}
+
+/** Every public posting on one company board. Postings that can't be read are skipped, not fatal. */
+export async function fetchBoardPostings(ref: BoardRef, fetchImpl: Fetch = fetch): Promise<PostingsResult> {
+  const got = await getJson(listUrl(ref), fetchImpl);
+  if (!got.ok) return got;
+  const o = obj(got.json);
+  const items = Array.isArray(got.json) ? got.json : Array.isArray(o.jobs) ? o.jobs : null;
+  if (!items) return { ok: false, error: "bad_response" };
+
+  const postings: Posting[] = [];
+  for (const item of items.slice(0, MAX_POSTINGS_PER_BOARD)) {
+    try {
+      const posting = toPosting(ref, obj(item));
+      if (posting) postings.push(posting);
+    } catch {
+      // One odd posting shouldn't hide the rest of the board.
+    }
+  }
+  return { ok: true, postings };
+}
+
+function toPosting(ref: BoardRef, j: Record<string, unknown>): Posting | null {
+  const id = String(j.id ?? "");
+  // Build the canonical link and parse it back: that also validates the id's shape.
+  const probe = parseJobLink(
+    ref.board === "greenhouse"
+      ? `https://job-boards${ref.region === "eu" ? ".eu" : ""}.greenhouse.io/${encodeURIComponent(ref.slug)}/jobs/${id}`
+      : ref.board === "lever"
+        ? `https://jobs${ref.region === "eu" ? ".eu" : ""}.lever.co/${encodeURIComponent(ref.slug)}/${id}`
+        : `https://jobs.ashbyhq.com/${encodeURIComponent(ref.slug)}/${id}`,
+  );
+  if (!probe) return null;
+  const link: JobLink = { ...probe, region: ref.region };
+
+  let job: FetchedJob | null;
+  let location: string;
+  switch (ref.board) {
+    case "greenhouse":
+      location = tidy(str(obj(j.location).name));
+      job = finish(str(j.company_name) || companyFromSlug(ref.slug), str(j.title), location, htmlToText(htmlToText(str(j.content))));
+      break;
+    case "lever": {
+      const lists = Array.isArray(j.lists) ? j.lists.map(obj) : [];
+      const body = [str(j.openingPlain), str(j.descriptionBodyPlain) || str(j.descriptionPlain), ...lists.map((l) => `${str(l.text)}\n${htmlToText(str(l.content))}`), str(j.additionalPlain)];
+      location = tidy(str(obj(j.categories).location));
+      job = finish(companyFromSlug(ref.slug), str(j.text), location, body.map(tidy).filter(Boolean).join("\n\n"));
+      break;
+    }
+    case "ashby":
+      if (j.isListed === false) return null;
+      location = tidy(str(j.location));
+      job = finish(companyFromSlug(ref.slug), str(j.title), location, str(j.descriptionPlain) ? tidy(str(j.descriptionPlain)) : htmlToText(str(j.descriptionHtml)));
+      break;
+  }
+  return job ? { ...job, location, applyUrl: canonicalJobUrl(link) } : null;
+}

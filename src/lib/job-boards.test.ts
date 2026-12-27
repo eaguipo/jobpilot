@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { apiUrl, fetchJobFromBoard } from "./job-boards";
+import { apiUrl, fetchBoardPostings, fetchJobFromBoard, listUrl, MAX_POSTINGS_PER_BOARD } from "./job-boards";
 import type { JobLink } from "./job-link";
 import { LIMITS } from "./jobs";
 
@@ -139,5 +139,67 @@ describe("fetchJobFromBoard: limits and failures", () => {
     const f = (async () => new Response(stream, { status: 200 })) as unknown as typeof fetch;
     expect(await fetchJobFromBoard(gh, f)).toEqual({ ok: false, error: "bad_response" });
     expect(sent).toBeLessThan(13);
+  });
+});
+
+describe("listUrl and fetchBoardPostings", () => {
+  const ref = (board: "greenhouse" | "lever" | "ashby", region: "us" | "eu" = "us") => ({ board, slug: "acme", region });
+
+  it("calls only each board's fixed list endpoint", () => {
+    expect(listUrl(ref("greenhouse"))).toBe("https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true");
+    expect(listUrl(ref("lever", "eu"))).toBe("https://api.eu.lever.co/v0/postings/acme?mode=json");
+    expect(listUrl(ref("ashby"))).toBe("https://api.ashbyhq.com/posting-api/job-board/acme");
+  });
+
+  it("reads Greenhouse postings with canonical links, and skips ones with bad ids or no text", async () => {
+    const { f } = fakeFetch({
+      jobs: [
+        { id: 4012345, title: "Backend Engineer", location: { name: "Berlin" }, content: `&lt;p&gt;${LONG}&lt;/p&gt;`, absolute_url: "https://acme.com/careers?gh_jid=4012345" },
+        { id: "not-a-number", title: "Bad id", content: `&lt;p&gt;${LONG}&lt;/p&gt;` },
+        { id: 7, title: "No description", content: "" },
+        "junk",
+      ],
+    });
+    const r = await fetchBoardPostings(ref("greenhouse"), f);
+    expect(r).toEqual({
+      ok: true,
+      postings: [
+        {
+          company: "Acme",
+          title: "Backend Engineer",
+          location: "Berlin",
+          description: `Location: Berlin\n\n${LONG}`,
+          applyUrl: "https://job-boards.greenhouse.io/acme/jobs/4012345",
+        },
+      ],
+    });
+  });
+
+  it("reads a Lever array and an Ashby board, hiding unlisted Ashby postings", async () => {
+    const lever = await fetchBoardPostings(ref("lever"), fakeFetch([{ id: UUID, text: "Platform Engineer", categories: { location: "Remote" }, descriptionPlain: LONG }]).f);
+    expect(lever).toMatchObject({ ok: true, postings: [{ title: "Platform Engineer", location: "Remote", applyUrl: `https://jobs.lever.co/acme/${UUID}` }] });
+
+    const ashby = await fetchBoardPostings(
+      ref("ashby"),
+      fakeFetch({ jobs: [{ id: UUID, title: "Designer", location: "NYC", descriptionPlain: LONG }, { id: "0b6f1a52-3c1e-4d7a-9b8e-2f4c6d8a1e02", title: "Hidden", descriptionPlain: LONG, isListed: false }] }).f,
+    );
+    expect(ashby).toMatchObject({ ok: true, postings: [{ title: "Designer", applyUrl: `https://jobs.ashbyhq.com/acme/${UUID}` }] });
+  });
+
+  it("keeps the EU region in the link", async () => {
+    const r = await fetchBoardPostings(ref("lever", "eu"), fakeFetch([{ id: UUID, text: "Engineer", descriptionPlain: LONG }]).f);
+    expect(r).toMatchObject({ postings: [{ applyUrl: `https://jobs.eu.lever.co/acme/${UUID}` }] });
+  });
+
+  it("reports a missing board, an outage, and an answer that isn't a list", async () => {
+    expect(await fetchBoardPostings(ref("lever"), fakeFetch("{}", { status: 404 }).f)).toEqual({ ok: false, error: "not_found" });
+    expect(await fetchBoardPostings(ref("lever"), fakeFetch("{}", { status: 503 }).f)).toEqual({ ok: false, error: "unavailable" });
+    expect(await fetchBoardPostings(ref("lever"), fakeFetch({ nope: 1 }).f)).toEqual({ ok: false, error: "bad_response" });
+  });
+
+  it("reads at most MAX_POSTINGS_PER_BOARD postings", async () => {
+    const many = Array.from({ length: MAX_POSTINGS_PER_BOARD + 5 }, (_, i) => ({ id: i + 1, title: `Job ${i}`, content: `&lt;p&gt;${LONG}&lt;/p&gt;` }));
+    const r = await fetchBoardPostings(ref("greenhouse"), fakeFetch({ jobs: many }).f);
+    expect(r.ok && r.postings.length).toBe(MAX_POSTINGS_PER_BOARD);
   });
 });
