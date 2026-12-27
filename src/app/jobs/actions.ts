@@ -2,7 +2,7 @@
 
 import { createSupabaseServer, requireUser } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
-import { addJob, DataError, findJobByApplyUrl } from "@/lib/data";
+import { addJob, DataError, findJobByApplyUrl, findJobByCompanyTitle } from "@/lib/data";
 import { checkNewJob, type JobField } from "@/lib/jobs";
 
 type Values = Record<JobField, string>;
@@ -29,6 +29,16 @@ export async function addJobAction(_prev: AddJobState, formData: FormData): Prom
     return {
       status: "error",
       errors: { applyUrl: `Already added: ${existing.title} at ${existing.company}.` },
+      values,
+    };
+  }
+
+  // The same posting reached through another site has another link, but it is still one job.
+  const sameJob = await findJobByCompanyTitle(db, check.job.company, check.job.title);
+  if (sameJob) {
+    return {
+      status: "error",
+      errors: { title: `You already have this job: ${sameJob.title} at ${sameJob.company}.` },
       values,
     };
   }

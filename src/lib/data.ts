@@ -8,6 +8,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { JOB_STATUSES, type JobStatus } from "./statuses";
+import { jobKey } from "./job-search";
 import { DEFAULT_PREFERENCES, type Preferences, type RemoteOption, type Seniority } from "./preferences";
 
 export { isJobStatus, JOB_STATUSES, type JobStatus } from "./statuses";
@@ -324,6 +325,22 @@ export async function getJob(sb: SupabaseClient, id: number): Promise<Job | null
   const { data, error } = await sb.from("jobs").select(JOB_COLUMNS).eq("id", id).maybeSingle<JobRow>();
   if (error) fail("Loading the job failed", error);
   return data ? toJob(data) : null;
+}
+
+/**
+ * The saved job with the same company and title (ignoring case and punctuation), if any:
+ * the same posting found through another site has a different link. Reads only three
+ * short columns of the user's own jobs (RLS), so it stays cheap.
+ */
+export async function findJobByCompanyTitle(
+  sb: SupabaseClient,
+  company: string,
+  title: string,
+): Promise<{ id: number; company: string; title: string } | null> {
+  const key = jobKey(company, title);
+  const { data, error } = await sb.from("jobs").select("id, company, title").limit(20_000);
+  if (error) fail("Looking for a duplicate job failed", error);
+  return ((data ?? []) as { id: number; company: string; title: string }[]).find((j) => jobKey(j.company, j.title) === key) ?? null;
 }
 
 export async function findJobByApplyUrl(sb: SupabaseClient, applyUrl: string): Promise<Job | null> {

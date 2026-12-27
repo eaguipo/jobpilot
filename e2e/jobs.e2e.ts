@@ -120,6 +120,16 @@ test("refuses the same posting twice, even with a different #fragment", async ({
   await expect(cards(page)).toHaveCount(2);
 });
 
+test("refuses the same job reached through another site, with a different link and spelling", async ({ page }) => {
+  await page.goto("/jobs");
+  await fillJob(page, { ...JOB, company: "ACME Corp.", title: "frontend  engineer", applyUrl: "https://careers.example.com/acme/frontend-engineer" });
+  await addButton(page).click();
+  await expect(page.getByText(`You already have this job: ${JOB.title} at ${JOB.company}.`)).toBeVisible();
+  await expect(cards(page)).toHaveCount(2);
+  // What was typed stays, so a genuinely different role (another title) can be fixed and added.
+  await expect(page.getByLabel("Job title")).toHaveValue("frontend  engineer");
+});
+
 test.describe("without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
 
