@@ -100,3 +100,53 @@ export function companyFromSlug(slug: string): string {
 }
 
 export const SUPPORTED_BOARDS_HINT = "Greenhouse, Lever or Ashby";
+
+/** A company's whole board: which site, which company, which region. */
+export interface BoardLink {
+  board: JobBoard;
+  slug: string;
+  region: "us" | "eu";
+}
+
+/**
+ * The company board a link points at, for the job search (story 23). Accepts the board's own
+ * page (jobs.lever.co/acme, boards.greenhouse.io/acme, jobs.ashbyhq.com/acme) and also any
+ * posting link, in which case its company board is used. Like parseJobLink, it only reads the URL.
+ */
+export function parseBoardLink(input: string): BoardLink | null {
+  const posting = parseJobLink(input);
+  if (posting) return { board: posting.board, slug: posting.slug, region: posting.region };
+
+  let url: URL;
+  try {
+    url = new URL(input.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  if (url.username || url.password || url.port) return null;
+  const host = url.hostname.toLowerCase();
+  const parts = url.pathname.split("/").filter(Boolean);
+
+  const board = (b: JobBoard, slug: string | null | undefined, region: "us" | "eu"): BoardLink | null => {
+    if (!slug) return null;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(slug);
+    } catch {
+      return null;
+    }
+    return SLUG.test(decoded) ? { board: b, slug: decoded, region } : null;
+  };
+
+  const gh = /^(?:boards|job-boards)(\.eu)?\.greenhouse\.io$/.exec(host);
+  if (gh) {
+    const region = gh[1] ? "eu" : "us";
+    if (parts[0] === "embed" && parts[1] === "job_board") return board("greenhouse", url.searchParams.get("for"), region);
+    return parts.length === 1 ? board("greenhouse", parts[0], region) : null;
+  }
+  const lv = /^jobs(\.eu)?\.lever\.co$/.exec(host);
+  if (lv) return parts.length === 1 ? board("lever", parts[0], lv[1] ? "eu" : "us") : null;
+  if (host === "jobs.ashbyhq.com") return parts.length === 1 ? board("ashby", parts[0], "us") : null;
+  return null;
+}

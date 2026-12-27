@@ -165,6 +165,88 @@ export async function savePreferences(sb: SupabaseClient, prefs: Preferences): P
   if (error) fail("Saving your job preferences failed", error);
 }
 
+// ---- job search (story 23) ----
+
+export interface SearchBoard {
+  id: number;
+  board: "greenhouse" | "lever" | "ashby";
+  slug: string;
+  region: "us" | "eu";
+  lastCheckedAt: string | null;
+  lastError: string | null;
+}
+export interface SearchRun {
+  finishedAt: string;
+  trigger: "manual" | "schedule";
+  boardsChecked: number;
+  boardsFailed: number;
+  postingsSeen: number;
+  jobsAdded: number;
+  skippedFiltered: number;
+  skippedDuplicate: number;
+  error: string | null;
+}
+
+export async function listSearchBoards(sb: SupabaseClient): Promise<SearchBoard[]> {
+  const { data, error } = await sb.from("job_search_boards").select("id, board, slug, region, last_checked_at, last_error").order("id");
+  if (error) fail("Loading your company boards failed", error);
+  return (data ?? []).map((r) => ({
+    id: r.id,
+    board: r.board,
+    slug: r.slug,
+    region: r.region,
+    lastCheckedAt: r.last_checked_at,
+    lastError: r.last_error,
+  }));
+}
+
+/** Adds a board to watch. Returns false if it was already there. */
+export async function addSearchBoard(sb: SupabaseClient, b: Pick<SearchBoard, "board" | "slug" | "region">): Promise<boolean> {
+  const { error } = await sb.from("job_search_boards").insert({ board: b.board, slug: b.slug, region: b.region });
+  if (error?.code === "23505") return false;
+  if (error) fail("Adding the company board failed", error);
+  return true;
+}
+
+export async function removeSearchBoard(sb: SupabaseClient, id: number): Promise<void> {
+  const { error } = await sb.from("job_search_boards").delete().eq("id", id);
+  if (error) fail("Removing the company board failed", error);
+}
+
+/** The most recent finished search, or null if none has run yet. */
+export async function getLastSearchRun(sb: SupabaseClient): Promise<SearchRun | null> {
+  const { data, error } = await sb.from("search_runs").select("*").order("finished_at", { ascending: false }).limit(1).maybeSingle();
+  if (error) fail("Loading your last job search failed", error);
+  if (!data) return null;
+  return {
+    finishedAt: data.finished_at,
+    trigger: data.trigger,
+    boardsChecked: data.boards_checked,
+    boardsFailed: data.boards_failed,
+    postingsSeen: data.postings_seen,
+    jobsAdded: data.jobs_added,
+    skippedFiltered: data.skipped_filtered,
+    skippedDuplicate: data.skipped_duplicate,
+    error: data.error,
+  };
+}
+
+export type SearchRequest = "queued" | "already_queued" | "no_boards" | "no_titles" | "too_soon";
+
+/** "Run job search now": queues a search for the worker. */
+export async function requestJobSearch(sb: SupabaseClient): Promise<SearchRequest> {
+  const { data, error } = await sb.rpc("request_job_search");
+  if (error) fail("Starting the job search failed", error);
+  return data as SearchRequest;
+}
+
+/** Whether a search is waiting for or being run by the worker. */
+export async function hasActiveSearch(sb: SupabaseClient): Promise<boolean> {
+  const { data, error } = await sb.from("tasks").select("id").eq("kind", "search_jobs").in("status", ["queued", "running"]).limit(1);
+  if (error) fail("Loading your job search status failed", error);
+  return (data?.length ?? 0) > 0;
+}
+
 // ---- daily digest setting (task 76) ----
 
 /** Whether the daily email digest is on. No row yet means off (it is opt-in). */

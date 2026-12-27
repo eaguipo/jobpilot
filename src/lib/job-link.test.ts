@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalJobUrl, companyFromSlug, parseJobLink } from "./job-link";
+import { canonicalJobUrl, companyFromSlug, parseBoardLink, parseJobLink } from "./job-link";
 
 const UUID = "5ac21346-8e0c-4494-8e7a-3eb92ff77902";
 
@@ -82,5 +82,37 @@ describe("canonicalJobUrl", () => {
     [`https://jobs.ashbyhq.com/acme/${UUID}/application`, `https://jobs.ashbyhq.com/acme/${UUID}`],
   ])("gives %s one canonical link", (input, expected) => {
     expect(canonicalJobUrl(parseJobLink(input)!)).toBe(expected);
+  });
+});
+
+describe("parseBoardLink", () => {
+  it.each([
+    ["https://jobs.lever.co/acme", { board: "lever", slug: "acme", region: "us" }],
+    ["https://jobs.eu.lever.co/acme/", { board: "lever", slug: "acme", region: "eu" }],
+    ["https://boards.greenhouse.io/acme", { board: "greenhouse", slug: "acme", region: "us" }],
+    ["https://job-boards.eu.greenhouse.io/acme", { board: "greenhouse", slug: "acme", region: "eu" }],
+    ["https://boards.greenhouse.io/embed/job_board?for=acme", { board: "greenhouse", slug: "acme", region: "us" }],
+    ["https://jobs.ashbyhq.com/acme", { board: "ashby", slug: "acme", region: "us" }],
+    // A posting link gives its company's board.
+    ["https://jobs.lever.co/acme/5ac21346-8e0c-4494-8e7a-3eb92ff77902/apply", { board: "lever", slug: "acme", region: "us" }],
+    ["  https://jobs.ashbyhq.com/acme  ", { board: "ashby", slug: "acme", region: "us" }],
+  ])("reads %s", (input, expected) => {
+    expect(parseBoardLink(input)).toEqual(expected);
+  });
+
+  it.each([
+    "",
+    "acme",
+    "https://example.com/acme",
+    "https://jobs.lever.co/",
+    "https://jobs.lever.co/acme/not-a-posting",
+    "https://jobs.lever.co.evil.com/acme",
+    "https://user:pw@jobs.lever.co/acme",
+    "https://jobs.lever.co:8443/acme",
+    "https://jobs.lever.co/%2e%2e",
+    "javascript:alert(1)",
+    "https://www.linkedin.com/company/acme/jobs",
+  ])("rejects %j", (input) => {
+    expect(parseBoardLink(input)).toBeNull();
   });
 });
