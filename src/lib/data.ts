@@ -120,8 +120,8 @@ export async function saveStructuredResume(sb: SupabaseClient, fromMd5: string, 
 
 // ---- job preferences (story 14) ----
 
-const PREFERENCE_COLUMNS = "target_titles, locations, remote, min_salary, seniority, excluded_companies, daily_application_cap";
-interface PreferencesRow {
+export const PREFERENCE_COLUMNS = "target_titles, locations, remote, min_salary, seniority, excluded_companies, daily_application_cap";
+export interface PreferencesRow {
   target_titles: string[];
   locations: string[];
   remote: RemoteOption;
@@ -135,17 +135,18 @@ interface PreferencesRow {
 export async function getPreferences(sb: SupabaseClient): Promise<Preferences> {
   const { data, error } = await sb.from("job_preferences").select(PREFERENCE_COLUMNS).maybeSingle<PreferencesRow>();
   if (error) fail("Loading your job preferences failed", error);
-  if (!data) return { ...DEFAULT_PREFERENCES };
-  return {
-    targetTitles: data.target_titles,
-    locations: data.locations,
-    remote: data.remote,
-    minSalary: data.min_salary,
-    seniority: data.seniority,
-    excludedCompanies: data.excluded_companies,
-    dailyApplicationCap: data.daily_application_cap,
-  };
+  return data ? preferencesFromRow(data) : { ...DEFAULT_PREFERENCES };
 }
+
+export const preferencesFromRow = (r: PreferencesRow): Preferences => ({
+  targetTitles: r.target_titles,
+  locations: r.locations,
+  remote: r.remote,
+  minSalary: r.min_salary,
+  seniority: r.seniority,
+  excludedCompanies: r.excluded_companies,
+  dailyApplicationCap: r.daily_application_cap,
+});
 
 /** Saves the signed-in user's job preferences (one row per user; user_id defaults to auth.uid()). */
 export async function savePreferences(sb: SupabaseClient, prefs: Preferences): Promise<void> {

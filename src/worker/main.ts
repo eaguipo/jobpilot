@@ -8,6 +8,7 @@
 import { createClient } from "@supabase/supabase-js";
 import os from "node:os";
 import { getGenerator } from "../lib/ai";
+import { fakeBoardFetch } from "../lib/fake-boards";
 import { runWorker } from "./run";
 
 async function main() {
@@ -22,8 +23,14 @@ async function main() {
     ? `gha-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT ?? 1}`
     : `${os.hostname()}-${process.pid}`;
 
+  // Queue the twice-daily job searches that are due, then process everything queued.
+  const { data: due, error: dueError } = await db.rpc("enqueue_due_searches");
+  if (dueError) console.error(`Couldn't queue scheduled searches: ${dueError.message}`);
+  else console.log(`Scheduled searches queued: ${due}`);
+
   const summary = await runWorker({
     db,
+    fetchBoard: process.env.JOBPILOT_FAKE_BOARDS === "1" ? fakeBoardFetch : undefined,
     generate: getGenerator(),
     workerId,
     maxMillis: Number(process.env.WORKER_MAX_SECONDS ?? 240) * 1000,
